@@ -1,7 +1,22 @@
 /*
  * DcReportMonitorAll
  * QZSS L1S DC Report / DCX all-message monitor for Spresense.
- * Version 1.1 (2026-11-10).
+ * Version 1.2 (2026-11-29).
+ *
+ * v1.2: duplicate suppression rebuilt on raw-message keys.
+ * A retransmission of the same report is bit-identical
+ * except for the preamble byte and the CRC, so the key is
+ * the full content range and ANY content change - even in
+ * a field the printed text omits - counts as a new report.
+ * The old MT43 check compared the formatted text
+ * (QZQSM::operator==), which cannot see Rc, the Dc5/Dc6
+ * arrival-date class, or Dc6 heights of 5-507 (printed as
+ * an empty string), and could silently swallow an update.
+ * The old MT44 key (bytes 1..25) missed the tail of the
+ * Extended Message and included the SD field, whose
+ * SDMT=1 status form made the same alert print twice;
+ * the new MT44 key follows the duplication-check method
+ * of IS-QZSS-DCX-004 (MT and CAMF..EM must match).
  *
  * Based on DcReportMonitor (QZQSM library sample), extended to
  * receive ALL messages (filtering is a downstream decision):
@@ -17,10 +32,9 @@
  *   in the QZQSM library). Redistribution must retain that notice.
  * The QZSSDCX library (MIT License, Copyright (c) 2024 Switch
  * Science) is used via its API; no code is copied from it.
- * Dedupe: MT43 uses the original 20-entry decoded-report history.
- *         MT44 compares the message content bytes (excluding the
- *         rotating first byte and the counter/CRC tail), so a
- *         repeated alert is printed only once.
+ * Dedupe: raw-content keys over a 20-entry history for both
+ *         MT43 and MT44 (see makeMt43Key / makeMt44Key below).
+ *         Only a bit-identical retransmission is suppressed.
  * Reception and dedupe recording always run for everything.
  * Every display item below can be switched individually; the
  * switches gate only what is printed.
@@ -60,6 +74,7 @@
  *   item                  meaning                    R D G J E F M
  *   header                report header line         o o o o o o o
  *   raw                   raw hex (MT44, other MT)   - - o - - o -
+ *   qzqsm                 $QZQSM sentence (v1.2)     - - - - - o -
  *   report.format         MT43: full/first/off       F F F - F F f
  *   report.categories     MT43 categories (above)    a a a a 1 a a
  *   report.priority       MT43 classifications       a a a a a a a
@@ -143,13 +158,112 @@
 #include <RTC.h>
 
 const int HISTORY_COUNT = 20;
-QZQSM s_history[HISTORY_COUNT];
-int s_index = 0;
 
-/* MT44 dedupe key: message bytes 1..25 (content part) */
-const int DCX_KEY_LEN = 25;
-uint8_t s_raw_history[HISTORY_COUNT][DCX_KEY_LEN];
-int s_raw_index = 0;
+/* Duplicate-suppression keys, built from the raw subframe
+ * (v1.2). The 250-bit L1S message is: preamble (8 bits,
+ * sf[0], cycles through three patterns), MT (6 bits), a
+ * 212-bit data field, and a 24-bit CRC (IS-QZSS-L1S-009).
+ * The key covers MT + data field and nothing else, so a
+ * retransmission matches bit for bit while any content
+ * change is a new report. */
+const int MT43_KEY_LEN = 28;  /* sf[1..27] + top 2 bits of sf[28] */
+const int MT44_KEY_LEN = 27;  /* sf[1..27], masked (see below) */
+uint8_t s_mt43_history[HISTORY_COUNT][MT43_KEY_LEN];
+int s_mt43_index = 0;
+uint8_t s_mt44_history[HISTORY_COUNT][MT44_KEY_LEN];
+int s_mt44_index = 0;
+/* Reception time (millis()/1000) of each history entry */
+uint32_t s_mt43_histSec[HISTORY_COUNT];
+uint32_t s_mt44_histSec[HISTORY_COUNT];
+
+/* How long a recorded MT43 report stays a duplicate, per
+ * category (seconds from reception). Follows the
+ * distribution-end conditions of the DC Report
+ * application note: after the window, even bit-identical
+ * bits are treated as a new report. */
+static uint32_t mt43ExpirySec(int dc)
+{
+  switch (dc) {
+    case 1: return 300;      /* EEW: 5 min */
+    case 2:                  /* hypocenter */
+    case 3: return 7200;     /* seismic intensity: 2 h */
+    case 12: return 10800;   /* typhoon: 3 h */
+    default: return 86400;   /* tsunami / maritime / others: 24 h */
+  }
+}
+
+/* millis()/1000 of the last L1S frame of any type
+ * (0 = none yet). MT63 null frames count: they prove the
+ * satellite link is alive. */
+static uint32_t s_lastFrameSec = 0;
+
+/* $QZQSM sentence (IS-QZSS-DCR-017 4.3), the standard
+ * receiver output: "$QZQSM,<satellite id>,<63 hex>*<cs>".
+ * The satellite ID is the low 6 bits of the PRN; only the
+ * IDs in service (55, 56, 57, 58, 61) are emitted - any
+ * other svid is not a PRN and the sentence is skipped
+ * rather than faked. The 250-bit message plus two "00"
+ * bits makes 252 bits = 63 hex digits; the checksum is
+ * the XOR of everything between '$' and '*'. */
+static void printQzqsmSentence(const uint8_t *sf, unsigned int svid)
+{
+  int id = svid & 0x3F;
+  if (id != 55 && id != 56 && id != 57 && id != 58 && id != 61) return;
+  static const char HEXD[] = "0123456789ABCDEF";
+  char line[80];
+  int n = snprintf(line, sizeof(line), "$QZQSM,%d,", id);
+  int i;
+  for (i = 0; i < 31; i++) {
+    line[n++] = HEXD[(sf[i] >> 4) & 0xF];
+    line[n++] = HEXD[sf[i] & 0xF];
+  }
+  line[n++] = HEXD[(sf[31] >> 4) & 0xC];  /* last 2 message bits + "00" */
+  line[n] = 0;
+  uint8_t cs = 0;
+  for (i = 1; line[i]; i++) cs ^= (uint8_t)line[i];
+  Serial.print(line);
+  Serial.print('*');
+  if (cs < 16) Serial.print('0');
+  Serial.println(cs, HEX);
+}
+
+/* Reception-silence warning (v1.2): with any L1S satellite
+ * tracked, some frame (MT63 at worst) arrives every few
+ * seconds, so a long silence means the link is lost, not
+ * that nothing is happening. Printed with the periodic /
+ * on-demand blocks. */
+static void printFrameWarning()
+{
+  if (s_lastFrameSec == 0) return;
+  uint32_t silent = millis() / 1000 - s_lastFrameSec;
+  if (silent > 900) {
+    Serial.print(">> WARNING: no L1S frame for ");
+    Serial.print(silent / 60);
+    Serial.println(" min (check antenna / sky view)");
+  }
+}
+
+/* MT43: the data field holds no per-transmission values
+ * (Vn in the report body is the format version, fixed at
+ * 1), so the content range is used as it is. */
+static void makeMt43Key(const uint8_t *sf, uint8_t *key)
+{
+  memcpy(key, sf + 1, 27);
+  key[27] = sf[28] & 0xC0;   /* last 2 data bits; rest is CRC */
+}
+
+/* MT44: IS-QZSS-DCX-004 defines the duplication check as
+ * "MT and CAMF..EM match". SD (satellite identification)
+ * is excluded: about once a minute an SDMT=1 transmission
+ * status replaces it for the very same alert. Reserved
+ * bits and the CRC are not content. */
+static void makeMt44Key(const uint8_t *sf, uint8_t *key)
+{
+  memcpy(key, sf + 1, 27);
+  key[0] &= 0xFC;   /* sf[1]: keep MT, drop the top of SD */
+  key[1] = 0;       /* sf[2]: the rest of SD */
+  key[26] &= 0xF0;  /* sf[27]: keep the EM tail, drop Reserved */
+}
 
 /* Number of empty DCX messages received */
 static unsigned long s_dcxEmptyCount = 0;
@@ -164,6 +278,7 @@ enum ItemId {
   IT_POS_TIME, IT_POS_FIX, IT_POS_USED, IT_POS_LATITUDE,
   IT_POS_LONGITUDE, IT_POS_ALTITUDE, IT_POS_VELOCITY,
   IT_POS_DIRECTION, IT_POS_DOP, IT_POS_DATA,
+  IT_QZQSM,
   IT_COUNT
 };
 static const char *ITEM_NAME[IT_COUNT] = {
@@ -175,7 +290,8 @@ static const char *ITEM_NAME[IT_COUNT] = {
   "position.time", "position.fix", "position.used",
   "position.latitude", "position.longitude", "position.altitude",
   "position.velocity", "position.direction", "position.dop",
-  "position.data"
+  "position.data",
+  "qzqsm"
 };
 /* Boot state = recommended mode */
 static bool s_item[IT_COUNT] = {
@@ -186,7 +302,8 @@ static bool s_item[IT_COUNT] = {
   1, 1,
   0, 0, 0, 0,
   0, 0, 0,
-  0, 0, 0
+  0, 0, 0,
+  0
 };
 /* Format items: report 0=off 1=first 2=full; dcx 0=off 1=summary 2=full */
 static int s_reportFormat = 2;
@@ -235,21 +352,21 @@ struct ModeDef {
   int period;
 };
 static const ModeDef MODES[] = {
-  /* name          alias   header raw | dcx: empty emptycount library area target settings meta | sat: count systems list elevation azimuth signal | pos: time fix used latitude longitude altitude velocity direction dop | rf df cat rc dcx period */
+  /* name          alias   header raw | dcx: empty emptycount library area target settings meta | sat: count systems list elevation azimuth signal | pos: time fix used latitude longitude altitude velocity direction dop | qzqsm | rf df cat rc dcx period */
   { "recommended", "rec",
-    { 1, 0,   0, 1, 0, 0, 0, 0, 0,   1, 1, 1, 1, 1, 1,   0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 2, 1, CAT_ALL, RC_ALL, DCX_CLASS_ALL, 600 },
+    { 1, 0,   0, 1, 0, 0, 0, 0, 0,   1, 1, 1, 1, 1, 1,   0, 0, 0, 0, 0, 0, 0, 0, 0, 0,   0 }, 2, 1, CAT_ALL, RC_ALL, DCX_CLASS_ALL, 600 },
   { "disaster", "dis",
-    { 1, 0,   0, 1, 0, 0, 1, 0, 0,   1, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 2, 1, CAT_ALL, RC_ALL, DCX_CLASS_ALL, 600 },
+    { 1, 0,   0, 1, 0, 0, 1, 0, 0,   1, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0, 0, 0, 0, 0,   0 }, 2, 1, CAT_ALL, RC_ALL, DCX_CLASS_ALL, 600 },
   { "gnss", "gnss",
-    { 1, 1,   0, 1, 0, 0, 0, 0, 0,   1, 1, 1, 1, 1, 1,   1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, 2, 1, CAT_ALL, RC_ALL, DCX_CLASS_ALL, 60 },
+    { 1, 1,   0, 1, 0, 0, 0, 0, 0,   1, 1, 1, 1, 1, 1,   1, 1, 1, 1, 1, 1, 1, 1, 1, 1,   0 }, 2, 1, CAT_ALL, RC_ALL, DCX_CLASS_ALL, 60 },
   { "jalert", "jal",
-    { 1, 0,   0, 0, 0, 0, 1, 0, 0,   0, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 0, 1, CAT_ALL, RC_ALL, (uint8_t)((1u << DCX_MSG_L_ALERT) | (1u << DCX_MSG_J_ALERT)), 60 },
+    { 1, 0,   0, 0, 0, 0, 1, 0, 0,   0, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0, 0, 0, 0, 0,   0 }, 0, 1, CAT_ALL, RC_ALL, (uint8_t)((1u << DCX_MSG_L_ALERT) | (1u << DCX_MSG_J_ALERT)), 60 },
   { "eew", "eew",
-    { 1, 0,   0, 0, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 2, 0, (uint16_t)(1u << 1), RC_ALL, DCX_CLASS_ALL, 60 },
+    { 1, 0,   0, 0, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0, 0, 0, 0, 0,   0 }, 2, 0, (uint16_t)(1u << 1), RC_ALL, DCX_CLASS_ALL, 60 },
   { "full", "full",
-    { 1, 1,   1, 1, 1, 1, 1, 1, 1,   1, 1, 1, 1, 1, 1,   1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, 2, 2, CAT_ALL, RC_ALL, DCX_CLASS_ALL, 60 },
+    { 1, 1,   1, 1, 1, 1, 1, 1, 1,   1, 1, 1, 1, 1, 1,   1, 1, 1, 1, 1, 1, 1, 1, 1, 1,   1 }, 2, 2, CAT_ALL, RC_ALL, DCX_CLASS_ALL, 60 },
   { "min", "min",
-    { 1, 0,   0, 0, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 1, 1, CAT_ALL, RC_ALL, DCX_CLASS_ALL, 60 },
+    { 1, 0,   0, 0, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0, 0, 0, 0, 0,   0 }, 1, 1, CAT_ALL, RC_ALL, DCX_CLASS_ALL, 60 },
 };
 static const int MODE_COUNT = sizeof(MODES) / sizeof(MODES[0]);
 
@@ -1249,6 +1366,7 @@ void loop()
       s_tickCounter = 0;
       if (anySatItem()) printSatelliteStatus(&NavData);
       if (anyPosItem()) printPosition(&NavData);
+      if (anySatItem() || anyPosItem()) printFrameWarning();
     }
 
     // On-demand block ("status" command), same gating
@@ -1259,6 +1377,8 @@ void loop()
       if (anyPosItem()) { printPosition(&NavData); printed = true; }
       if (!printed) {
         Serial.println(">> status: no satellite/position items are on (see 'show')");
+      } else {
+        printFrameWarning();
       }
     }
 
@@ -1316,16 +1436,36 @@ void loop()
                now.hour(), now.minute(), now.second(), mt,
                (int)NavData.numSatellites, qzL1s);
 
+      /* Every frame proves the L1S link is alive */
+      s_lastFrameSec = millis() / 1000;
+
+      /* Standard receiver output, per frame (v1.2) */
+      if (s_item[IT_QZQSM]) printQzqsmSentence(sf, dcr->svid);
+
       if (mt == 43) {
         /* JMA-DC Report: original QZQSM path */
         QZQSM report;
         report.SetYear(now.year());
         report.Decode(sf);
 
+        /* Dc = message bits 18-21, Rc = bits 15-17 */
+        int dc = (sf[2] >> 3) & 0x0F;
+        int rc = ((sf[1] & 0x03) << 1) | (sf[2] >> 7);
+
+        /* Duplicate check on the raw content key (v1.2):
+           only a bit-identical retransmission inside its
+           validity window is suppressed. The formatted-text
+           comparison used before could not see fields the
+           text omits (Rc, arrival-date class, most Dc6
+           heights) and silently swallowed updates. */
+        uint8_t key[MT43_KEY_LEN];
+        makeMt43Key(sf, key);
+        uint32_t nowSec = millis() / 1000;
         int reported = 0;
         int i;
         for (i = 0; i < HISTORY_COUNT; i++) {
-          if (s_history[i] == report) {
+          if (memcmp(s_mt43_history[i], key, MT43_KEY_LEN) == 0 &&
+              nowSec - s_mt43_histSec[i] <= mt43ExpirySec(dc)) {
             reported = 1;
             break;
           }
@@ -1333,10 +1473,7 @@ void loop()
 
         if (!reported) {
           /* New report: print per format, category filter and
-             classification filter; always record.
-             Dc = message bits 18-21, Rc = bits 15-17. */
-          int dc = (sf[2] >> 3) & 0x0F;
-          int rc = ((sf[1] & 0x03) << 1) | (sf[2] >> 7);
+             classification filter; always record. */
           if (s_reportFormat != 0 && (s_catMask & (1u << dc)) &&
               (s_rcMask & (1u << rc))) {
             if (s_item[IT_HEADER]) {
@@ -1352,9 +1489,10 @@ void loop()
               printFirstLine(report.GetReport());
             }
           }
-          s_history[s_index] = report;
-          s_index++;
-          s_index %= HISTORY_COUNT;
+          memcpy(s_mt43_history[s_mt43_index], key, MT43_KEY_LEN);
+          s_mt43_histSec[s_mt43_index] = nowSec;
+          s_mt43_index++;
+          s_mt43_index %= HISTORY_COUNT;
         }
       } else if (mt == 44) {
         /* DCX */
@@ -1369,13 +1507,17 @@ void loop()
             dec.printSummary(Serial, dec.r);
           }
         } else {
-          /* Real alert: dedupe by content bytes 1..25, so the
-             rotating first byte and the counter/CRC tail do not
-             defeat the check */
+          /* Real alert: dedupe on the raw content key
+             (IS-QZSS-DCX-004 duplication check: MT and
+             CAMF..EM; see makeMt44Key), valid for 24 h */
+          uint8_t key[MT44_KEY_LEN];
+          makeMt44Key(sf, key);
+          uint32_t nowSec = millis() / 1000;
           int reported = 0;
           int i;
           for (i = 0; i < HISTORY_COUNT; i++) {
-            if (memcmp(s_raw_history[i], sf + 1, DCX_KEY_LEN) == 0) {
+            if (memcmp(s_mt44_history[i], key, MT44_KEY_LEN) == 0 &&
+                nowSec - s_mt44_histSec[i] <= 86400) {
               reported = 1;
               break;
             }
@@ -1398,9 +1540,10 @@ void loop()
                 printDcxDetail(dec.r);
               }
             }
-            memcpy(s_raw_history[s_raw_index], sf + 1, DCX_KEY_LEN);
-            s_raw_index++;
-            s_raw_index %= HISTORY_COUNT;
+            memcpy(s_mt44_history[s_mt44_index], key, MT44_KEY_LEN);
+            s_mt44_histSec[s_mt44_index] = nowSec;
+            s_mt44_index++;
+            s_mt44_index %= HISTORY_COUNT;
           }
         }
       } else {
