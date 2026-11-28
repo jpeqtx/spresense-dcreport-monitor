@@ -1,5 +1,16 @@
 # Third-party notices
 
+## QZQSM library (vendored copies)
+
+The `DcReportMonitorAll` and `DcReportMonitorAllUart` folders each contain
+a vendored copy of the QZQSM library 1.4.0
+(https://github.com/baggio63446333/QZQSM, tag 1.4.0), with a local patch
+that assigns the Dc4 Is field in `decode_dc4()` (the field was never
+assigned in 1.4.0). See `PATCH-NOTES.md` in each folder for the patch, its
+basis in IS-QZSS-DCR-017, and the procedure for upstream updates.
+The vendored files remain under the BSD 3-Clause License below
+(Copyright (c) 2019, baggio63446333).
+
 ## QZQSM library (portions of this sketch)
 
 Portions of `DcReportMonitorAll.ino` are derived from the `DcReportMonitor`

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-29 - 連携スケッチ DcReportMonitorAllUart / DcReportLoraTx を追加
+
+- `DcReportMonitorAllUart` v1.2 を追加。`DcReportMonitorAll` v1.2 の全機能＋全出力の Serial2 ミラー（`serial2 on/off`）。QZQSM 1.4.0 をパッチ付きで同梱
+- `DcReportLoraTx` v2.1 を追加。XIAO ESP32S3 ＋ Wio-SX1262 で UART 受信した通報を Meshtastic 互換 LoRa（チャンネル DCR）で送信。優先キュー、警報出力（D1）、MQTT 直接送信、OTA 書き換え、送信文面の空行除去に対応
+- `DcReportMonitorAll` にも QZQSM の同梱（パッチ付き）を同期。ライブラリマネージャからの QZQSM 導入が不要になった
+- README に連携時の配線と、双方向の電圧レベル変換が必須である旨（SPRESENSE 1.8V 系／XIAO 3.3V 系、直結厳禁）を明記
+
 ## v1.2 - 2026-11-29
 
 人命に関わる情報の取りこぼしを無くすための改修。

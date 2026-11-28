@@ -6,6 +6,8 @@ SPRESENSE メインボードで、準天頂衛星みちびき（QZSS）の L1S �
 - MT44（災危通報（拡張）／DCX）：Jアラート、Lアラート、自治体送信情報、海外組織情報を QZSSDCX ライブラリでデコード
 - 受信と重複記録は常時全対象。表示は項目ごとに細かく切り替えでき、用途別のおすすめモードも用意しています
 
+連携用に、UART ミラー出力版の `DcReportMonitorAllUart` と、XIAO ESP32S3 で受けて Meshtastic 互換 LoRa で送る `DcReportLoraTx` も同梱しています（後述の「連携スケッチ」参照）。
+
 English version: [README.en.md](README.en.md)
 
 ## 特徴
@@ -14,7 +16,7 @@ English version: [README.en.md](README.en.md)
 - 同じ通報の繰り返し配信は自動で抑制します（MT43はデコード済み履歴20件と照合、MT44は内容バイトで照合）
 - DCX の空メッセージ（警報が無い時の定常メッセージ）は、表示せず件数だけ数えるのがデフォルトです
 - 衛星状態（可視衛星、システム別内訳、使用衛星系、衛星ごとの仰角・方位角・C/N）と位置情報（フィックス状態、緯度経度、高度、速度、方位、DOP）を、モードで決まる間隔（おすすめ設定では600秒）ごとに表示できます。`status` コマンドで、その場で1回だけ表示することもできます
-- 表示項目は27項目（オンオフ25項目＋書式2項目）に加え、カテゴリ、通報区分、DCX分類の3つの選択機能があり、シリアルモニタからコマンドで切り替えます
+- 表示項目は28項目（オンオフ26項目＋書式2項目）に加え、カテゴリ、通報区分、DCX分類の3つの選択機能があり、シリアルモニタからコマンドで切り替えます
 - 起動時のデフォルトはおすすめモード（recommended）です
 
 ## 動作環境
@@ -42,12 +44,12 @@ English version: [README.en.md](README.en.md)
 
 ### ライブラリ
 
-ライブラリマネージャから導入します。
-
 | ライブラリ | 作者 | ライセンス | 用途 |
 |---|---|---|---|
 | QZQSM | baggio63446333 | BSD 3-Clause | MT43 のデコード |
 | QZSSDCX | Switch Science | MIT | MT44（DCX）のデコード |
+
+QZQSM（1.4.0）はスケッチフォルダ内に同梱してあります。Dc4 の Is フィールドが代入されない不具合へのローカルパッチを含むためで、詳細は各フォルダの `PATCH-NOTES.md` を参照してください。ライブラリマネージャからの導入は不要です。QZSSDCX はライブラリマネージャから導入します。
 
 GNSS、GNSSPositionData、RTC はボードパッケージに同梱されています。
 
@@ -58,7 +60,7 @@ GNSS、GNSSPositionData、RTC はボードパッケージに同梱されてい�
 1. CP210x ドライバをインストールし、ボードが COM ポートとして認識されることを確認する
 2. Arduino IDE の追加のボードマネージャ URL に Spresense の URL を登録し、ボードマネージャから SPRESENSE をインストールする
 3. 初回のみ、ツール → 書き込み装置 → Spresense Firmware Updater でブートローダーを書き込む
-4. ライブラリマネージャから QZQSM と QZSSDCX をインストールする
+4. ライブラリマネージャから QZSSDCX をインストールする（QZQSM は同梱済み）
 5. このリポジトリの `DcReportMonitorAll/DcReportMonitorAll.ino` を開く
 6. ボードとポートを選んで書き込む
 7. シリアルモニタを 115200 bps で開き、ボードのリセットボタンを押して起動の頭から表示させる
@@ -299,6 +301,41 @@ DCX empty messages received: 12
 
 通報の本文は、MT43 は日本語の平文（発表時刻、カテゴリ、本文）、MT44 は分類見出し付きの要約（または全項目）で続きます。
 
+## 連携スケッチ（SPRESENSE と XIAO ESP32S3 を使う場合）
+
+受信した通報を Meshtastic 互換の LoRa で転送するための、2つのスケッチを同梱しています。
+
+| スケッチ | 書き込む基板 | 役割 |
+|---|---|---|
+| `DcReportMonitorAllUart` | SPRESENSE メインボード | `DcReportMonitorAll` の全機能に加え、全出力を Serial2（UART）へミラー出力する。`serial2 on` / `serial2 off` で切り替え（デフォルト on） |
+| `DcReportLoraTx` | XIAO ESP32S3 ＋ Wio-SX1262 | UART で受けた通報ブロックを、Meshtastic 互換形式（LongFast、923.375 MHz、チャンネル「DCR」）で LoRa 送信する。Wi-Fi を設定すると、Meshtastic ブローカへの MQTT 直接送信と、Wi-Fi 経由の OTA 書き換えにも対応する |
+
+### 配線
+
+| SPRESENSE | 方向 | XIAO ESP32S3 |
+|---|---|---|
+| D1（UART2 TX） | → | D7（RX） |
+| D0（UART2 RX） | ← | D6（TX） |
+| GND | ― | GND（共通） |
+
+通信は 115200 bps、8N1 です。
+
+### 警告：双方向の電圧レベル変換が必須です
+
+**SPRESENSE の UART は 1.8V 系、XIAO ESP32S3 は 3.3V 系です。レベル変換なしに直結してはいけません。**
+
+- XIAO（3.3V）の TX を SPRESENSE の RX にそのまま入れると、1.8V を超える電圧がかかり、チップセットを破壊する恐れがあります。
+- 逆方向（SPRESENSE 1.8V → XIAO 3.3V）も、変換なしでは相手の HIGH 判定レベルに届かず、正しく読めません。
+- **両方向ともレベル変換が必要です。** 上げ方向（1.8V → 3.3V）はトランジスタ式シフタやレベル変換 IC、下げ方向（3.3V → 1.8V）は抵抗分圧やレベル変換 IC を使ってください。
+
+### DcReportLoraTx の追加ライブラリ
+
+| ライブラリ | バージョン | 備考 |
+|---|---|---|
+| RadioLib | 7.x（7.8.1 で確認） | 8.0 ではコンパイルできません（SX1262 の `begin()` の仕様変更のため） |
+
+ボードは Arduino IDE で esp32 → XIAO_ESP32S3 を選びます。
+
 ## 仕様と参考資料
 
 - IS-QZSS-DCR-017（災危通報の仕様、MT43）
@@ -313,4 +350,4 @@ DCX empty messages received: 12
 
 このスケッチ自体は MIT License です（[LICENSE](LICENSE)）。
 
-スケッチの一部は QZQSM ライブラリのサンプルスケッチ DcReportMonitor を土台にしており、その部分は BSD 3-Clause License（Copyright (c) 2019, baggio63446333）に従います。QZSSDCX ライブラリは MIT License（Copyright (c) 2024 Switch Science）で、本スケッチは API の利用のみです。詳細は [NOTICE.md](NOTICE.md) を参照してください。
+スケッチの一部は QZQSM ライブラリのサンプルスケッチ DcReportMonitor を土台にしており、その部分は BSD 3-Clause License（Copyright (c) 2019, baggio63446333）に従います。QZQSM ライブラリ本体も、ローカルパッチを加えた形で `DcReportMonitorAll` と `DcReportMonitorAllUart` の各フォルダに同梱しています（BSD 3-Clause License、詳細は各フォルダの `PATCH-NOTES.md`）。QZSSDCX ライブラリは MIT License（Copyright (c) 2024 Switch Science）で、本スケッチは API の利用のみです。詳細は [NOTICE.md](NOTICE.md) を参照してください。

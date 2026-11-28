@@ -6,6 +6,8 @@ An Arduino sketch for the SPRESENSE main board that receives **all** QZSS (Michi
 - MT44 (DC Report Extended / DCX): J-ALERT, L-ALERT, municipality messages and messages from organizations outside Japan, decoded with the QZSSDCX library
 - Reception and duplicate recording always cover everything. Only the display is filtered, item by item, with recommended preset modes for common uses.
 
+Two companion sketches are included for forwarding the reports: `DcReportMonitorAllUart` (UART mirror output) and `DcReportLoraTx` (receives on a XIAO ESP32S3 and transmits in a Meshtastic-compatible LoRa format). See "Companion sketches" below.
+
 Japanese version: [README.md](README.md)
 
 ## Features
@@ -14,7 +16,7 @@ Japanese version: [README.md](README.md)
 - Repeated transmissions of the same report are suppressed automatically (MT43: against a history of the last 20 decoded reports; MT44: by content bytes).
 - Empty DCX messages (the steady-state message when there is no alert) are counted but not printed by default.
 - Satellite status (visible satellites, per-system counts, systems used for positioning, per-satellite elevation / azimuth / C/N) and position information (fix status, latitude/longitude, altitude, velocity, direction, DOP) can be printed at an interval set by the mode (600 seconds in recommended). The `status` command prints the block once, on demand.
-- 27 display items (25 on/off items plus 2 format items) and 3 selection filters (categories, report classification, DCX class), all controlled by commands from the serial monitor.
+- 28 display items (26 on/off items plus 2 format items) and 3 selection filters (categories, report classification, DCX class), all controlled by commands from the serial monitor.
 - Starts in the recommended mode.
 
 ## Requirements
@@ -42,12 +44,12 @@ This sketch targets the main board's built-in GNSS. It is not for the GNSS add-o
 
 ### Libraries
 
-Install both from the Library Manager.
-
 | Library | Author | License | Purpose |
 |---|---|---|---|
 | QZQSM | baggio63446333 | BSD 3-Clause | MT43 decoding |
 | QZSSDCX | Switch Science | MIT | MT44 (DCX) decoding |
+
+QZQSM (1.4.0) is vendored into the sketch folders, because it carries a local patch for the never-assigned Dc4 Is field; see `PATCH-NOTES.md` in each folder. No Library Manager installation is needed for QZQSM. Install QZSSDCX from the Library Manager.
 
 GNSS, GNSSPositionData and RTC are bundled with the board package.
 
@@ -58,7 +60,7 @@ Note: QZSSDCX declares esp32 as its architecture, so the compiler prints an arch
 1. Install the CP210x driver and confirm the board appears as a COM port.
 2. Add the Spresense board manager URL in the Arduino IDE and install SPRESENSE from the Boards Manager.
 3. First time only: burn the bootloader via Tools → Programmer → Spresense Firmware Updater.
-4. Install QZQSM and QZSSDCX from the Library Manager.
+4. Install QZSSDCX from the Library Manager (QZQSM is vendored).
 5. Open `DcReportMonitorAll/DcReportMonitorAll.ino` from this repository.
 6. Select the board and port, then upload.
 7. Open the serial monitor at 115200 bps and press the board's reset button so you see the output from the start.
@@ -299,6 +301,41 @@ DCX empty messages received: 12
 
 The report body follows: plain Japanese text for MT43 (issue time, category, body), and a class-headed summary (or full print) for MT44.
 
+## Companion sketches (using SPRESENSE with a XIAO ESP32S3)
+
+Two additional sketches forward the received reports over Meshtastic-compatible LoRa.
+
+| Sketch | Board | Role |
+|---|---|---|
+| `DcReportMonitorAllUart` | SPRESENSE main board | Everything in `DcReportMonitorAll`, plus a mirror of all output to Serial2 (UART). Switch with `serial2 on` / `serial2 off` (default on) |
+| `DcReportLoraTx` | XIAO ESP32S3 + Wio-SX1262 | Receives report blocks over UART and transmits them in Meshtastic-compatible format (LongFast, 923.375 MHz, channel "DCR"). With Wi-Fi configured, it also publishes directly to the Meshtastic MQTT broker and accepts OTA firmware updates |
+
+### Wiring
+
+| SPRESENSE | Direction | XIAO ESP32S3 |
+|---|---|---|
+| D1 (UART2 TX) | → | D7 (RX) |
+| D0 (UART2 RX) | ← | D6 (TX) |
+| GND | ― | GND (common) |
+
+115200 bps, 8N1.
+
+### Warning: bidirectional voltage level conversion is required
+
+**The SPRESENSE UART is a 1.8 V interface; the XIAO ESP32S3 is 3.3 V. Never connect them directly.**
+
+- Feeding the XIAO's 3.3 V TX into the SPRESENSE RX applies more than 1.8 V and can destroy the chipset.
+- The other direction (SPRESENSE 1.8 V → XIAO 3.3 V) also fails without conversion: 1.8 V does not reach the receiver's HIGH threshold.
+- **Both directions must be level-converted.** Use a transistor shifter or a level-shifter IC for the 1.8 V → 3.3 V direction, and a resistor divider or a level-shifter IC for the 3.3 V → 1.8 V direction.
+
+### Additional library for DcReportLoraTx
+
+| Library | Version | Note |
+|---|---|---|
+| RadioLib | 7.x (verified with 7.8.1) | Does not compile against 8.0 (the SX1262 `begin()` signature changed) |
+
+Select the board as esp32 → XIAO_ESP32S3 in the Arduino IDE.
+
 ## Specifications and references
 
 - IS-QZSS-DCR-017 — DC Report specification (MT43)
@@ -313,4 +350,4 @@ DC Report is transmitted on the L1S signal (250 bps). Every 4 seconds, either on
 
 The sketch itself is released under the MIT License (see [LICENSE](LICENSE)).
 
-Parts of the sketch are derived from the DcReportMonitor sample sketch of the QZQSM library and remain under the BSD 3-Clause License (Copyright (c) 2019, baggio63446333). The QZSSDCX library is MIT License (Copyright (c) 2024 Switch Science) and is used through its API only. See [NOTICE.md](NOTICE.md) for details.
+Parts of the sketch are derived from the DcReportMonitor sample sketch of the QZQSM library and remain under the BSD 3-Clause License (Copyright (c) 2019, baggio63446333). The QZQSM library itself is also vendored, with a local patch, into the `DcReportMonitorAll` and `DcReportMonitorAllUart` folders (BSD 3-Clause License; see `PATCH-NOTES.md` in each folder). The QZSSDCX library is MIT License (Copyright (c) 2024 Switch Science) and is used through its API only. See [NOTICE.md](NOTICE.md) for details.

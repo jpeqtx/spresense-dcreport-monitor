@@ -17,6 +17,10 @@
  * SDMT=1 status form made the same alert print twice;
  * the new MT44 key follows the duplication-check method
  * of IS-QZSS-DCX-004 (MT and CAMF..EM must match).
+ * The QZQSM library (1.4.0) is vendored into this sketch
+ * folder with a local patch that fixes the never-assigned
+ * Dc4 Is field; see PATCH-NOTES.md. The sketch therefore
+ * builds without a separate QZQSM library installation.
  *
  * Based on DcReportMonitor (QZQSM library sample), extended to
  * receive ALL messages (filtering is a downstream decision):
@@ -153,7 +157,7 @@
 #include <Arduino.h>
 #include <GNSS.h>
 #include <GNSSPositionData.h>
-#include <QZQSM.h>
+#include "QZQSM.h"  // vendored + patched copy in this sketch folder (see PATCH-NOTES.md)
 #include <QZSSDCX.h>
 #include <RTC.h>
 
