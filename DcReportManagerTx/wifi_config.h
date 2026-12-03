@@ -1,9 +1,9 @@
 #ifndef WIFI_CONFIG_H
 #define WIFI_CONFIG_H
-/* Wi-Fi settings for DcReportLoraTx.
+/* Wi-Fi settings for DcReportManagerTx.
  *
  * THIS FILE IS YOURS. Firmware updates replace only
- * DcReportLoraTx.ino, never this file, so the settings
+ * DcReportManagerTx.ino, never this file, so the settings
  * you enter here survive every update from v2.5 on.
  *
  * Enter your 2.4 GHz SSID and password between the
