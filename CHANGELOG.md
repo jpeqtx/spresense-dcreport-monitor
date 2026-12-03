@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-03 - README にコマンドの使い方を追記
+
+- モード7種の内容、表示項目26項目の個別設定（`set`）、書式項目（`report.format`、`dcx.format`）、絞り込み（`categories`、`priority`、`dcxclass`）の使い方と設定例を、README（日英）に明記した
+
 ## 2026-12-03 - SPRESENSE 単体・USB シリアル用に再編
 
 - 統合環境（`DcReportReceiverUart` / `DcReportManagerTx`）を新リポジトリ [spresense-dcreport-Meshtastic](https://github.com/jpeqtx/spresense-dcreport-Meshtastic) へ分離した
