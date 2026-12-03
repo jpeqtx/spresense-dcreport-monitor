@@ -8,6 +8,8 @@ An Arduino sketch for the SPRESENSE main board that receives **all** QZSS (Michi
 
 Two companion sketches are included for forwarding the reports: `DcReportMonitorAllUart` (UART mirror output) and `DcReportLoraTx` (receives on a XIAO ESP32S3 and transmits in a Meshtastic-compatible LoRa format). See "Companion sketches" below.
 
+A newer split pair is also included: `DcReportReceiverUart` (SPRESENSE, reception only) and `DcReportManagerTx` (XIAO ESP32S3; decoding, duplicate suppression and transmission management). This is the currently recommended configuration.
+
 Japanese version: [README.md](README.md)
 
 ## Features
@@ -309,6 +311,22 @@ Two additional sketches forward the received reports over Meshtastic-compatible 
 |---|---|---|
 | `DcReportMonitorAllUart` | SPRESENSE main board | Everything in `DcReportMonitorAll`, plus a mirror of all output to Serial2 (UART). Switch with `serial2 on` / `serial2 off` (default on) |
 | `DcReportLoraTx` | XIAO ESP32S3 + Wio-SX1262 | Receives report blocks over UART and transmits them in Meshtastic-compatible format (LongFast, 923.375 MHz, channel "DCR"). With Wi-Fi configured, it also publishes directly to the Meshtastic MQTT broker and accepts OTA firmware updates |
+| `DcReportReceiverUart` | SPRESENSE main board | Reception only. Outputs every received frame, unmodified, as standard `$QZQSM` sentences (IS-QZSS-DCR-017 §4.3) to Serial2 (UART) and USB. No decoding |
+| `DcReportManagerTx` | XIAO ESP32S3 + Wio-SX1262 | Receives `$QZQSM` sentences and performs decoding, duplicate suppression and transmission management: LoRa and direct MQTT transmission, scheduled re-broadcast, OTA updates and a flash log |
+
+### Recommended configuration: DcReportReceiverUart + DcReportManagerTx
+
+This pair splits the work between the two boards: reception on the SPRESENSE, and decoding, duplicate suppression and transmission on the XIAO. The SPRESENSE only forwards received frames as `$QZQSM` sentences without processing them, so reception is never disturbed by transmission work.
+
+Highlights of `DcReportManagerTx`:
+
+- Duplicate suppression by content key (for MT43, the 4-bit transmission counter at the tail is masked). Validity periods are per category (earthquake early warning 5 min, epicentre / seismic intensity 2 h, typhoon 3 h, everything else 24 h)
+- Priority transmission queue. Follow-up reports of the same event (earthquake family, tsunami family) are grouped and sent adjacently, and scheduled re-broadcasts keep first-seen order
+- High-urgency messages (all MT44, the highest MT43 report class, and earthquake early warnings) preempt the job currently being sent at a part boundary; the interrupted job resumes afterwards
+- Scheduled re-broadcast: alerts the satellite keeps transmitting are re-sent at 00, 06, 09, 12, 15, 18 and 21 JST. Re-broadcast stops once duplicate detection stops
+- The flash log rotates into a previous-generation file at its size limit, keeping the last two generations (about 512 KB in total)
+- Wi-Fi settings live in `wifi_config.h`. The file in this repository is an empty template; fill in your own SSID and password (never publish a filled-in copy)
+- The additional library is RadioLib 7.x (verified with 7.8.1), as with `DcReportLoraTx`. QZQSM is vendored with a local patch
 
 ### Wiring
 
@@ -350,4 +368,4 @@ DC Report is transmitted on the L1S signal (250 bps). Every 4 seconds, either on
 
 The sketch itself is released under the MIT License (see [LICENSE](LICENSE)).
 
-Parts of the sketch are derived from the DcReportMonitor sample sketch of the QZQSM library and remain under the BSD 3-Clause License (Copyright (c) 2019, baggio63446333). The QZQSM library itself is also vendored, with a local patch, into the `DcReportMonitorAll` and `DcReportMonitorAllUart` folders (BSD 3-Clause License; see `PATCH-NOTES.md` in each folder). The QZSSDCX library is MIT License (Copyright (c) 2024 Switch Science) and is used through its API only. See [NOTICE.md](NOTICE.md) for details.
+Parts of the sketch are derived from the DcReportMonitor sample sketch of the QZQSM library and remain under the BSD 3-Clause License (Copyright (c) 2019, baggio63446333). The QZQSM library itself is also vendored, with a local patch, into the `DcReportMonitorAll`, `DcReportMonitorAllUart` and `DcReportManagerTx` folders (BSD 3-Clause License; see `PATCH-NOTES.md` in each folder). The QZSSDCX library is MIT License (Copyright (c) 2024 Switch Science) and is used through its API only. See [NOTICE.md](NOTICE.md) for details.

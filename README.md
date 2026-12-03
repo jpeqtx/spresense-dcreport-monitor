@@ -8,6 +8,8 @@ SPRESENSE メインボードで、準天頂衛星みちびき（QZSS）の L1S �
 
 連携用に、UART ミラー出力版の `DcReportMonitorAllUart` と、XIAO ESP32S3 で受けて Meshtastic 互換 LoRa で送る `DcReportLoraTx` も同梱しています（後述の「連携スケッチ」参照）。
 
+さらに、受信と送信を基板ごとに分担する新構成のペア `DcReportReceiverUart`（SPRESENSE、受信専用）と `DcReportManagerTx`（XIAO ESP32S3、デコード・重複判定・送信管理）も同梱しています。こちらが現在の推奨構成です。
+
 English version: [README.en.md](README.en.md)
 
 ## 特徴
@@ -309,6 +311,22 @@ DCX empty messages received: 12
 |---|---|---|
 | `DcReportMonitorAllUart` | SPRESENSE メインボード | `DcReportMonitorAll` の全機能に加え、全出力を Serial2（UART）へミラー出力する。`serial2 on` / `serial2 off` で切り替え（デフォルト on） |
 | `DcReportLoraTx` | XIAO ESP32S3 ＋ Wio-SX1262 | UART で受けた通報ブロックを、Meshtastic 互換形式（LongFast、923.375 MHz、チャンネル「DCR」）で LoRa 送信する。Wi-Fi を設定すると、Meshtastic ブローカへの MQTT 直接送信と、Wi-Fi 経由の OTA 書き換えにも対応する |
+| `DcReportReceiverUart` | SPRESENSE メインボード | 受信専用。受信した全フレームを標準センテンス `$QZQSM`（IS-QZSS-DCR-017 4.3）の形で Serial2（UART）と USB へそのまま出力する。デコードはしない |
+| `DcReportManagerTx` | XIAO ESP32S3 ＋ Wio-SX1262 | `$QZQSM` を受けてデコード、重複判定、送信管理を行う。LoRa 送信と MQTT 直接送信、定時再送、OTA 書き換え、フラッシュログに対応する |
+
+### 推奨構成：DcReportReceiverUart ＋ DcReportManagerTx
+
+受信（SPRESENSE）と、デコード・重複判定・送信（XIAO）を分離した構成です。SPRESENSE は受信したフレームを加工せず `$QZQSM` センテンスとして流すだけなので、受信側が送信処理に引きずられることがありません。
+
+`DcReportManagerTx` の主な仕様は次のとおりです。
+
+- 重複判定は内容キー方式（MT43 は末尾の送信カウンタ4ビットをマスク）。有効期間はカテゴリ別（緊急地震速報5分、震源・震度2時間、台風3時間、その他24時間）
+- 送信は優先度付きキュー。同じ災害イベントの続報（地震系・津波系）はグループ化して隣り合わせて送り、定時再送も初出の順序を保つ
+- 緊急度の高い電文（MT44 全般、MT43 の最優先区分、緊急地震速報）は、送信中のジョブをパートの切れ目で中断して割り込み送信し、終わったら元のジョブを再開する
+- 定時再送：衛星が発出し続けている警報を、0時・6時・9時・12時・15時・18時・21時（日本時間）に送り続ける。重複判定が止んだら送るのをやめる
+- フラッシュログは上限到達時に旧世代ファイルへ世代交代し、直近2世代（合計最大約512KB）を保持する
+- Wi-Fi 設定は `wifi_config.h` に分離しています。同梱のファイルは空のテンプレートです。自分の SSID とパスワードを書き込んで使ってください（記入済みのファイルを公開しないこと）
+- 追加ライブラリは `DcReportLoraTx` と同じく RadioLib 7.x（7.8.1 で確認）です。QZQSM はパッチ付きで同梱しています
 
 ### 配線
 
@@ -350,4 +368,4 @@ DCX empty messages received: 12
 
 このスケッチ自体は MIT License です（[LICENSE](LICENSE)）。
 
-スケッチの一部は QZQSM ライブラリのサンプルスケッチ DcReportMonitor を土台にしており、その部分は BSD 3-Clause License（Copyright (c) 2019, baggio63446333）に従います。QZQSM ライブラリ本体も、ローカルパッチを加えた形で `DcReportMonitorAll` と `DcReportMonitorAllUart` の各フォルダに同梱しています（BSD 3-Clause License、詳細は各フォルダの `PATCH-NOTES.md`）。QZSSDCX ライブラリは MIT License（Copyright (c) 2024 Switch Science）で、本スケッチは API の利用のみです。詳細は [NOTICE.md](NOTICE.md) を参照してください。
+スケッチの一部は QZQSM ライブラリのサンプルスケッチ DcReportMonitor を土台にしており、その部分は BSD 3-Clause License（Copyright (c) 2019, baggio63446333）に従います。QZQSM ライブラリ本体も、ローカルパッチを加えた形で `DcReportMonitorAll` と `DcReportMonitorAllUart` と `DcReportManagerTx` の各フォルダに同梱しています（BSD 3-Clause License、詳細は各フォルダの `PATCH-NOTES.md`）。QZSSDCX ライブラリは MIT License（Copyright (c) 2024 Switch Science）で、本スケッチは API の利用のみです。詳細は [NOTICE.md](NOTICE.md) を参照してください。

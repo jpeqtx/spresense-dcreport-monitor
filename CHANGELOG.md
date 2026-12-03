@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-03 - 新構成ペア DcReportReceiverUart / DcReportManagerTx を追加
+
+- `DcReportReceiverUart` v1.0 を追加。SPRESENSE 側の受信専用スケッチ。受信した全フレームを `$QZQSM` センテンスとして Serial2 と USB へ出力する
+- `DcReportManagerTx` v1.3 を追加。XIAO ESP32S3 側でデコード、重複判定（内容キー＋MT43カウンタマスク）、優先度付き送信キュー（同一イベントのグループ化、送信順序の確定、緊急電文の割り込み送信）、定時再送（0・6・9・12・15・18・21時 JST）、MQTT 直接送信、OTA 書き換え、フラッシュログ（2世代保持）を行う
+- ハートビートの送信枠は、タイムゾーン確定後にのみ壁時計スケジュールで決まるよう修正（再起動直後に UTC 解釈で誤った時刻へ送信する不具合の修正を含む）
+- Wi-Fi 設定は `wifi_config.h` に分離し、リポジトリには空のテンプレートのみを含む
+
 ## 2026-11-29 - 連携スケッチ DcReportMonitorAllUart / DcReportLoraTx を追加
 
 - `DcReportMonitorAllUart` v1.2 を追加。`DcReportMonitorAll` v1.2 の全機能＋全出力の Serial2 ミラー（`serial2 on/off`）。QZQSM 1.4.0 をパッチ付きで同梱
