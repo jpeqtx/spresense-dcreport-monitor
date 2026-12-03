@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-03 - SPRESENSE 単体・USB シリアル用に再編
+
+- 統合環境（`DcReportReceiverUart` / `DcReportManagerTx`）を新リポジトリ [spresense-dcreport-Meshtastic](https://github.com/jpeqtx/spresense-dcreport-Meshtastic) へ分離した
+- `DcReportLoraTx` と `DcReportMonitorAllUart` を削除した
+- 本リポジトリは、SPRESENSE 単体で USB シリアル接続で使うモニタ `DcReportMonitorAll` 専用となった
+
 ## 2026-12-03 - 新構成ペア DcReportReceiverUart / DcReportManagerTx を追加
 
 - `DcReportReceiverUart` v1.0 を追加。SPRESENSE 側の受信専用スケッチ。受信した全フレームを `$QZQSM` センテンスとして Serial2 と USB へ出力する
