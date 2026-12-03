@@ -2,6 +2,8 @@
 
 Firmware for a standalone SPRESENSE main board that receives QZSS (Michibiki) L1S disaster and crisis management reports (DC Report) and displays them as plain Japanese text. It is used over a USB serial connection, on a PC serial monitor or a smartphone serial-monitor app.
 
+**Target hardware: Sony SPRESENSE main board CXD5602PWBMAIN1**
+
 - MT43 (DC Report): all 12 categories of JMA disaster prevention information
 - MT44 (DC Report Extended / DCX): J-ALERT, L-ALERT, municipality messages and messages from organizations outside Japan
 
